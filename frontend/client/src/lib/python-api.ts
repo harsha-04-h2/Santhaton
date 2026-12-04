@@ -49,6 +49,8 @@ export async function investigate(input: InvestigationInput, onEvent: (event: Re
   const record: InvestigationRecord = {
     id: result.id, query: input.query || attachment?.name || '', mode: input.mode, provider: 'local', createdAt: new Date().toISOString(), sources,
     report: { score: result.credibility_score, verdict: result.verdict, summary: result.summary,
+      extractedText: typeof result.extracted_text === 'string' && result.extracted_text ? result.extracted_text : null,
+      transcript: typeof result.video_analysis?.transcript === 'string' && result.video_analysis.transcript ? result.video_analysis.transcript : null,
       findings: result.claims.map((c: any) => `${c.verdict}: ${c.claim_text} — ${c.explanation}`),
       limitations: [...result.limitations, 'Evidence score is a heuristic, not a probability.'].join('\n'), model: result.model || 'VERITAS research engine',
       nlpClassification: nlp ? {label: nlp.label, fakeProbability: nlp.fake_probability, realProbability: nlp.real_probability, confidence: nlp.confidence, inferenceTimeMs: nlp.inference_latency_ms} : null,

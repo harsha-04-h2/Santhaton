@@ -60,7 +60,8 @@ export default function ResearchWorkspace({
   );
   function download() {
     if (!record) return;
-    const text = `# ${record.query}\n\n${record.isDemo ? "CURATED EXAMPLE — Score is illustrative.\n\n" : ""}${report?.verdict}\n\n${report?.summary}\n\n## Findings\n${report?.findings.map(f => `- ${f}`).join("\n")}\n\n## Sources\n${allSources.map(s => `- [${s.title}](${s.url}) — ${s.stance}\n  ${s.excerpt}`).join("\n")}\n\n## Limitations\n${report?.limitations}\n\nModel: ${report?.model}\n`;
+    const extractedSection = report?.transcript ? `\n\n## Audio transcript (ElevenLabs Scribe)\n${report.transcript}` : report?.extractedText ? `\n\n## Extracted text (OCR.space)\n${report.extractedText}` : "";
+    const text = `# ${record.query}\n\n${record.isDemo ? "CURATED EXAMPLE — Score is illustrative.\n\n" : ""}${report?.verdict}\n\n${report?.summary}${extractedSection}\n\n## Findings\n${report?.findings.map(f => `- ${f}`).join("\n")}\n\n## Sources\n${allSources.map(s => `- [${s.title}](${s.url}) — ${s.stance}\n  ${s.excerpt}`).join("\n")}\n\n## Limitations\n${report?.limitations}\n\nModel: ${report?.model}\n`;
     const url = URL.createObjectURL(
       new Blob([text], { type: "text/markdown" })
     );
@@ -257,6 +258,16 @@ export default function ResearchWorkspace({
                   </div>
                 </div>
               </section>
+              {!record.isDemo && (report?.transcript || report?.extractedText) && (
+                <section className="key-findings">
+                  <div className="section-heading">
+                    <span className="eyebrow">{report?.transcript ? "AUDIO TRANSCRIPT · ELEVENLABS SCRIBE" : "EXTRACTED TEXT · OCR.SPACE"}</span>
+                    <h2>{report?.transcript ? "What the audio actually says." : "What your upload actually says."}</h2>
+                  </div>
+                  <p style={{whiteSpace: "pre-wrap"}}>{report?.transcript || report?.extractedText}</p>
+                  <small>This is the exact content passed to the classifier and the research engine — no summaries, no substitutions.</small>
+                </section>
+              )}
               {!record.isDemo && (
                 <section className="key-findings">
                   <div className="section-heading">

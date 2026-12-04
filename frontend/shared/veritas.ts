@@ -30,6 +30,8 @@ export interface ResearchReport {
   score: number | null;
   verdict: string;
   summary: string;
+  extractedText?: string | null;
+  transcript?: string | null;
   findings: string[];
   limitations: string;
   model: string;

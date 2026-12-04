@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
     firecrawl_api_key: str = Field(default="", alias="FIRECRAWL_API_KEY")
 
+    # Cloud OCR for image/screenshot uploads (OCR.space REST API, server-side only)
+    ocr_space_api_key: str = Field(default="", alias="OCR_SPACE_API_KEY")
+    ocr_space_timeout_seconds: float = Field(default=60.0, ge=5.0, le=180.0, alias="OCR_SPACE_TIMEOUT_SECONDS")
+
     # Optional Teammate DistilBERT Classifier
     distilbert_api_url: str = Field(default="http://127.0.0.1:8001/predict", alias="DISTILBERT_API_URL")
     nlp_api_url: str = Field(default="", alias="NLP_API_URL")
@@ -42,6 +46,7 @@ class Settings(BaseSettings):
     backend_auth_required: bool = Field(default=False, alias="VERITAS_REQUIRE_AUTH")
     elevenlabs_api_key: str = Field(default="", alias="ELEVENLABS_API_KEY")
     elevenlabs_stt_model: str = Field(default="scribe_v2", alias="ELEVENLABS_STT_MODEL")
+    elevenlabs_timeout_seconds: float = Field(default=180.0, ge=10.0, le=600.0, alias="ELEVENLABS_TIMEOUT_SECONDS")
     max_image_upload_mb: int = Field(default=10, ge=1, le=25, alias="MAX_IMAGE_UPLOAD_MB")
 
     # Server & CORS
@@ -100,26 +105,19 @@ class Settings(BaseSettings):
         default=0.35, ge=0.0, le=1.0, alias="HYBRID_NLP_WEIGHT"
     )
 
-    # Video Misinformation Analysis (Local FFmpeg + Faster-Whisper + OpenCV + EasyOCR)
+    # Audio/Video Misinformation Analysis (ElevenLabs Scribe cloud transcription)
     max_video_duration_seconds: int = Field(
-        default=60, ge=5, le=60, alias="MAX_VIDEO_DURATION_SECONDS"
+        default=60, ge=5, le=3600, alias="MAX_VIDEO_DURATION_SECONDS"
     )
     max_video_upload_mb: int = Field(default=100, ge=1, le=500, alias="MAX_VIDEO_UPLOAD_MB")
-    whisper_model_size: str = Field(default="base", alias="WHISPER_MODEL_SIZE")
-    whisper_device: str = Field(default="cpu", alias="WHISPER_DEVICE")
-    whisper_compute_type: str = Field(default="int8", alias="WHISPER_COMPUTE_TYPE")
-    video_frame_interval_seconds: float = Field(
-        default=5.0, ge=1.0, le=30.0, alias="VIDEO_FRAME_INTERVAL_SECONDS"
-    )
-    video_ocr_enabled: bool = Field(default=True, alias="VIDEO_OCR_ENABLED")
 
-    @field_validator("tavily_api_key", "firecrawl_api_key", mode="before")
+    @field_validator("tavily_api_key", "firecrawl_api_key", "ocr_space_api_key", mode="before")
     @classmethod
     def _strip_placeholder_keys(cls, v: object) -> str:
         if v is None:
             return ""
         text = str(v).strip()
-        if text in {"your_tavily_api_key_here", "your_firecrawl_api_key_here"}:
+        if text in {"your_tavily_api_key_here", "your_firecrawl_api_key_here", "your_ocr_space_api_key_here"}:
             return ""
         return text
 
@@ -139,6 +137,14 @@ class Settings(BaseSettings):
     @property
     def has_firecrawl_key(self) -> bool:
         return bool(self.firecrawl_api_key)
+
+    @property
+    def has_ocr_space_key(self) -> bool:
+        return bool(self.ocr_space_api_key.strip())
+
+    @property
+    def has_elevenlabs_key(self) -> bool:
+        return bool(self.elevenlabs_api_key.strip())
 
     @property
     def is_ready(self) -> bool:

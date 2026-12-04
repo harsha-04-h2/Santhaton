@@ -407,6 +407,8 @@ class HealthResponse(BaseModel):
     llm_model: str
     tavily_configured: bool
     firecrawl_configured: bool = False
+    ocr_space_configured: bool = False
+    elevenlabs_configured: bool = False
     trafilatura_fallback_available: bool = True
     hybrid_scoring_enabled: bool
 

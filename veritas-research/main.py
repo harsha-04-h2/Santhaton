@@ -134,6 +134,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             llm_model=cfg.llm_model,
             tavily_configured=cfg.has_tavily_key,
             firecrawl_configured=cfg.has_firecrawl_key,
+            ocr_space_configured=cfg.has_ocr_space_key,
+            elevenlabs_configured=cfg.has_elevenlabs_key,
             trafilatura_fallback_available=True,
             hybrid_scoring_enabled=cfg.hybrid_scoring_enabled,
         )
@@ -162,7 +164,10 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 if len(raw) > limit:
                     raise HTTPException(413, "Upload exceeds configured size limit.")
                 if input_type == "image":
-                    text = await asyncio.to_thread(extract_image_text, raw)
+                    text = await extract_image_text(
+                        raw, settings=cfg,
+                        filename=file.filename or "image",
+                        content_type=file.content_type)
                 else:
                     video = await VideoService(cfg).process_video_bytes(
                         filename=file.filename or "", content_type=file.content_type, data=raw)

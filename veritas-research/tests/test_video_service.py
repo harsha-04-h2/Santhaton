@@ -1,4 +1,4 @@
-"""Unit and endpoint tests for local video misinformation analysis (FFmpeg, Whisper, OpenCV, EasyOCR)."""
+"""Unit and endpoint tests for cloud video analysis (ElevenLabs Scribe direct upload)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from config import Settings
 from main import create_app
 from schemas import TranscriptSegment, VideoAnalysisResult, VideoCaptionFrame
-from services.video_service import VideoService, _is_near_duplicate
+from services.video_service import VideoService, _group_words_into_segments
 from tests.test_credibility_and_pipeline import FakeLLMService, FakeTavilyService
 
 
@@ -27,21 +27,28 @@ def _settings(**overrides: Any) -> Settings:
     return Settings(**defaults)
 
 
-def test_video_upload_validation_and_caption_dedup() -> None:
+def test_video_upload_validation_and_segment_grouping() -> None:
     svc = VideoService(_settings())
     assert svc.validate_upload_metadata("clip.mp4", "video/mp4") == ".mp4"
     assert svc.validate_upload_metadata("clip.MOV", "video/quicktime") == ".mov"
     assert svc.validate_upload_metadata("clip.webm", "video/webm") == ".webm"
+    assert svc.validate_upload_metadata("voice.mp3", "audio/mpeg") == ".mp3"
 
-    with pytest.raises(ValueError, match="Unsupported video format"):
+    with pytest.raises(ValueError, match="Unsupported media format"):
         svc.validate_upload_metadata("malware.exe", "application/octet-stream")
 
-    with pytest.raises(ValueError, match="Unsupported video content type"):
+    with pytest.raises(ValueError, match="Unsupported media content type"):
         svc.validate_upload_metadata("clip.mp4", "text/plain")
 
-    existing = ["BREAKING: WHO ends COVID-19 global emergency"]
-    assert _is_near_duplicate("breaking: who ends covid-19 global emergency", existing) is True
-    assert _is_near_duplicate("NASA launches Webb telescope", existing) is False
+    words = [
+        {"type": "word", "text": "NASA", "start": 0.0, "end": 0.4},
+        {"type": "word", "text": "launched", "start": 0.45, "end": 0.9},
+        {"type": "spacing", "text": " ", "start": 0.9, "end": 0.95},
+        {"type": "word", "text": "Webb.", "start": 2.5, "end": 3.0},
+    ]
+    segments = _group_words_into_segments(words)
+    assert [s.text for s in segments] == ["NASA launched", "Webb."]
+    assert segments[0].start_seconds == 0.0 and segments[1].end_seconds == 3.0
 
 
 def test_video_endpoint_rejects_invalid_file_and_verifies_valid_upload(
