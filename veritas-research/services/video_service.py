@@ -18,6 +18,7 @@ from typing import Any, List, Optional, Tuple
 import cv2
 import imageio_ffmpeg
 import numpy as np
+import httpx
 
 from config import Settings
 from schemas import TranscriptSegment, VideoAnalysisResult, VideoCaptionFrame
@@ -243,6 +244,28 @@ def _extract_frames_and_ocr_sync(
     return deduped_captions, caption_frames, None
 
 
+async def _transcribe_scribe(wav_path: str, settings: Settings) -> Tuple[str, List[TranscriptSegment]]:
+    if not settings.elevenlabs_api_key.strip():
+        raise ValueError("ELEVENLABS_API_KEY is required for video speech transcription.")
+    async with httpx.AsyncClient(timeout=60) as client:
+        with open(wav_path, "rb") as audio:
+            response = await client.post(
+                "https://api.elevenlabs.io/v1/speech-to-text",
+                headers={"xi-api-key": settings.elevenlabs_api_key},
+                data={"model_id": settings.elevenlabs_stt_model, "timestamps_granularity": "word"},
+                files={"file": ("audio.wav", audio, "audio/wav")},
+            )
+        response.raise_for_status()
+        body = response.json()
+    transcript = body.get("text")
+    if not isinstance(transcript, str):
+        raise ValueError("Scribe returned no valid transcript.")
+    segments = [TranscriptSegment(start_seconds=w["start"], end_seconds=w["end"], text=w["text"])
+                for w in body.get("words", []) if w.get("type") == "word"
+                and w.get("start") is not None and w.get("end") is not None]
+    return transcript.strip(), segments
+
+
 class VideoService:
     """Validates uploaded video files, extracts speech + OCR text locally, and cleans up temp files."""
 
@@ -283,7 +306,7 @@ class VideoService:
                 f.write(data)
 
             duration = await asyncio.to_thread(_probe_video_duration_seconds, video_path)
-            if duration > self.settings.max_video_duration_seconds + 0.5:
+            if not 0 < duration <= self.settings.max_video_duration_seconds:
                 raise ValueError(
                     f"Video duration ({duration:.1f}s) exceeds the {self.settings.max_video_duration_seconds}s MVP limit."
                 )
@@ -298,13 +321,7 @@ class VideoService:
             transcript = ""
             segments: List[TranscriptSegment] = []
             if has_audio:
-                transcript, segments = await asyncio.to_thread(
-                    _transcribe_wav_sync,
-                    wav_path,
-                    self.settings.whisper_model_size,
-                    self.settings.whisper_device,
-                    self.settings.whisper_compute_type,
-                )
+                transcript, segments = await _transcribe_scribe(wav_path, self.settings)
 
             # 2. Extract frames every 5s and run EasyOCR
             captions: List[str] = []

@@ -1,0 +1,12 @@
+{
+  "framework": "vite",
+  "installCommand": "echo Dependencies installed by build command",
+  "buildCommand": "cd frontend && pnpm install --frozen-lockfile && pnpm run build:static",
+  "outputDirectory": "frontend/dist/public",
+  "functions": { "api/research/analyze.ts": { "maxDuration": 120 } },
+  "rewrites": [
+    { "source": "/history", "destination": "/index.html" },
+    { "source": "/models", "destination": "/index.html" },
+    { "source": "/about", "destination": "/index.html" }
+  ]
+}

@@ -370,10 +370,39 @@ class VideoVerificationResponse(VerificationResponse):
     video_analysis: VideoAnalysisResult
 
 
+class NLPClassification(BaseModel):
+    label: str
+    fake_probability: float = Field(ge=0, le=1)
+    real_probability: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1)
+    inference_latency_ms: float = Field(ge=0)
+
+    @model_validator(mode="after")
+    def check_probabilities(self) -> "NLPClassification":
+        if abs(self.fake_probability + self.real_probability - 1) > 0.02:
+            raise ValueError("Classifier probabilities must sum to one.")
+        return self
+
+
+class AnalysisResponse(VerificationResponse):
+    id: str
+    input_type: Literal["text", "url", "image", "video"]
+    extracted_text: str
+    verdict: VerdictType
+    credibility_score: Optional[float] = None
+    fake_probability: Optional[float] = None
+    real_probability: Optional[float] = None
+    nlp_classification: Optional[NLPClassification] = None
+    video_analysis: Optional[VideoAnalysisResult] = None
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     service: str = "veritas-research"
     llm_configured: bool
+    llm_reachable: bool = False
+    llm_model_loaded: bool = False
+    ready: bool = False
     llm_base_url: str
     llm_model: str
     tavily_configured: bool

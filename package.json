@@ -1,0 +1,7 @@
+{
+  "name": "veritas-santhaton",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.0",
+  "scripts": { "build": "cd frontend && pnpm install --frozen-lockfile && pnpm run build:static" }
+}

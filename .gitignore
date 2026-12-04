@@ -4,6 +4,7 @@
 !.env.example
 node_modules/
 .venv/
+.venv-classifier/
 __pycache__/
 trained_model/
 *.safetensors

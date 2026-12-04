@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+import secrets
 from datetime import datetime, timezone
-from typing import AsyncGenerator, List, Optional
+from typing import AsyncGenerator, List, Optional, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
+import httpx
+from urllib.parse import urlsplit
 
 from agents.research_agent import VeritasResearchAgent
 from config import Settings, get_settings
 from schemas import (
+    AnalysisResponse,
     HealthResponse,
     ResearchDepth,
     SSEEvent,
@@ -25,12 +30,30 @@ from schemas import (
 )
 from services.source_ranker import is_safe_public_url
 from services.video_service import VideoService
+from services.image_service import extract_image_text
+from services.nlp_service import classify
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("veritas")
+
+
+async def probe_local_llm(cfg: Settings) -> tuple[bool, bool]:
+    """Only the research backend probes its configured local model."""
+    if not cfg.has_llm_config:
+        return False, False
+    try:
+        loopback = urlsplit(cfg.llm_base_url).hostname in {"127.0.0.1", "localhost", "::1"}
+        async with httpx.AsyncClient(timeout=4.0, trust_env=not loopback, follow_redirects=False) as client:
+            response = await client.get(f"{cfg.llm_base_url.rstrip('/')}/models",
+                                        headers={"Authorization": f"Bearer {cfg.llm_api_key}"})
+            response.raise_for_status()
+            ids = {item.get("id") for item in response.json().get("data", []) if isinstance(item, dict)}
+            return True, cfg.llm_model in ids
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        return False, False
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -53,6 +76,20 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     def _get_active_settings() -> Settings:
         return settings_override or get_settings()
+
+    @app.middleware("http")
+    async def require_backend_auth(request: Request, call_next):
+        cfg = _get_active_settings()
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        if cfg.backend_auth_required and not cfg.backend_token:
+            return JSONResponse({"detail": "Backend authentication is not configured."}, status_code=503)
+        if cfg.backend_token and not secrets.compare_digest(
+            request.headers.get("authorization", ""), f"Bearer {cfg.backend_token}"
+        ):
+            return JSONResponse({"detail": "Authentication required."}, status_code=401,
+                                headers={"WWW-Authenticate": "Bearer"})
+        return await call_next(request)
 
     def _validate_request_and_keys(payload: VerifyRequest, cfg: Settings) -> None:
         if payload.url is not None and not is_safe_public_url(payload.url):
@@ -85,9 +122,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse, tags=["System"])
     async def health(cfg: Settings = Depends(_get_active_settings)) -> HealthResponse:
+        reachable, loaded = await probe_local_llm(cfg)
+        ready = cfg.is_ready and reachable and loaded
         return HealthResponse(
-            status="ok" if cfg.is_ready else "degraded",
+            status="ok" if ready else "degraded",
             llm_configured=cfg.has_llm_config,
+            llm_reachable=reachable,
+            llm_model_loaded=loaded,
+            ready=ready,
             llm_base_url=cfg.llm_base_url,
             llm_model=cfg.llm_model,
             tavily_configured=cfg.has_tavily_key,
@@ -95,6 +137,81 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             trafilatura_fallback_available=True,
             hybrid_scoring_enabled=cfg.hybrid_scoring_enabled,
         )
+
+    @app.post("/api/analyze", response_model=AnalysisResponse, tags=["Verification"])
+    async def analyze(
+        input_type: Literal["text", "url", "image", "video"] = Form(...),
+        text: Optional[str] = Form(None),
+        url: Optional[str] = Form(None),
+        file: Optional[UploadFile] = File(None),
+        research_depth: ResearchDepth = Form(ResearchDepth.STANDARD),
+        cfg: Settings = Depends(_get_active_settings),
+    ) -> AnalysisResponse:
+        started = time.monotonic()
+        video = None
+        try:
+            if input_type == "text" and text and not url and file is None:
+                payload = VerifyRequest(text=text, research_depth=research_depth)
+            elif input_type == "url" and url and not text and file is None:
+                payload = VerifyRequest(url=url, research_depth=research_depth)
+            elif input_type in {"image", "video"} and file is not None and not text and not url:
+                if not cfg.is_ready:
+                    raise HTTPException(503, "Configure LM Studio and TAVILY_API_KEY first.")
+                limit = (cfg.max_image_upload_mb if input_type == "image" else cfg.max_video_upload_mb) * 1024 * 1024
+                raw = await file.read(limit + 1)
+                if len(raw) > limit:
+                    raise HTTPException(413, "Upload exceeds configured size limit.")
+                if input_type == "image":
+                    text = await asyncio.to_thread(extract_image_text, raw)
+                else:
+                    video = await VideoService(cfg).process_video_bytes(
+                        filename=file.filename or "", content_type=file.content_type, data=raw)
+                    text = video.combined_text
+                payload = VerifyRequest(text=text[:cfg.max_input_length], research_depth=research_depth)
+            else:
+                raise ValueError("Provide exactly the matching text, URL or file for input_type.")
+            _validate_request_and_keys(payload, cfg)
+            async def optional_classification(extracted: str):
+                try:
+                    return await classify(extracted, cfg)
+                except Exception:
+                    logger.warning("Optional trained classifier unavailable")
+                    return None
+
+            if payload.text is not None:
+                result, classification = await asyncio.gather(
+                    verify_news(payload, cfg), optional_classification(payload.text),
+                )
+            else:
+                result = await verify_news(payload, cfg)
+                classification = await optional_classification(result.original_text)
+            limitations = list(result.limitations)
+            if video:
+                limitations.extend(video.warnings)
+                limitations.append("Video analysis verifies communicated claims, not manipulated footage.")
+            if classification is None:
+                limitations.append("Trained NLP classifier unavailable or returned an invalid response; no classifier probabilities reported.")
+            return AnalysisResponse(
+                **result.model_dump(exclude={"limitations", "processing_time_ms"}),
+                id=result.investigation_id, input_type=input_type,
+                extracted_text=result.original_text, verdict=result.overall_verdict,
+                credibility_score=result.evidence_score,
+                fake_probability=classification.fake_probability if classification else None,
+                real_probability=classification.real_probability if classification else None,
+                nlp_classification=classification, video_analysis=video,
+                processing_time_ms=int((time.monotonic() - started) * 1000),
+                limitations=list(dict.fromkeys(limitations)),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("Analysis preprocessing failed")
+            raise HTTPException(502, "Analysis preprocessing failed; check backend service configuration.") from exc
+        finally:
+            if file is not None:
+                await file.close()
 
     @app.post("/api/verify", response_model=VerificationResponse, tags=["Verification"])
     async def verify_news(
@@ -237,7 +354,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         video_service = VideoService(cfg)
         try:
             video_service.validate_upload_metadata(file.filename or "", file.content_type)
-            raw_bytes = await file.read()
+            raw_bytes = await file.read(cfg.max_video_upload_mb * 1024 * 1024 + 1)
             video_analysis = await video_service.process_video_bytes(
                 filename=file.filename or "upload.mp4",
                 content_type=file.content_type,

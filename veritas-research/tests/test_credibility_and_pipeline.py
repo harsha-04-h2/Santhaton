@@ -725,6 +725,9 @@ def test_fastapi_endpoints_and_sse_streaming(monkeypatch: pytest.MonkeyPatch) ->
             )
 
     monkeypatch.setattr(main_module, "VeritasResearchAgent", PatchedAgent)
+    async def healthy_llm(_cfg):
+        return True, True
+    monkeypatch.setattr(main_module, "probe_local_llm", healthy_llm)
     client = TestClient(app)
 
     # 1. Health endpoint

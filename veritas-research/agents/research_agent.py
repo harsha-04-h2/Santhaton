@@ -153,7 +153,7 @@ class VeritasResearchAgent:
         if not working_text:
             raise ValueError("No verifiable text or extractable URL content provided.")
 
-        if nlp_score is None:
+        if nlp_score is None and self.settings.hybrid_scoring_enabled:
             nlp_score = await self._score_with_distilbert(working_text)
 
         await self._emit(

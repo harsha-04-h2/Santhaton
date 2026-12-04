@@ -35,10 +35,17 @@ class Settings(BaseSettings):
     firecrawl_api_key: str = Field(default="", alias="FIRECRAWL_API_KEY")
 
     # Optional Teammate DistilBERT Classifier
-    distilbert_api_url: str = Field(default="", alias="DISTILBERT_API_URL")
+    distilbert_api_url: str = Field(default="http://127.0.0.1:8001/predict", alias="DISTILBERT_API_URL")
+    nlp_api_url: str = Field(default="", alias="NLP_API_URL")
+    nlp_api_key: str = Field(default="", alias="VERITAS_CLASSIFIER_API_KEY")
+    backend_token: str = Field(default="", alias="VERITAS_BACKEND_TOKEN")
+    backend_auth_required: bool = Field(default=False, alias="VERITAS_REQUIRE_AUTH")
+    elevenlabs_api_key: str = Field(default="", alias="ELEVENLABS_API_KEY")
+    elevenlabs_stt_model: str = Field(default="scribe_v2", alias="ELEVENLABS_STT_MODEL")
+    max_image_upload_mb: int = Field(default=10, ge=1, le=25, alias="MAX_IMAGE_UPLOAD_MB")
 
     # Server & CORS
-    host: str = Field(default="0.0.0.0", alias="HOST")
+    host: str = Field(default="127.0.0.1", alias="HOST")
     port: int = Field(default=8000, alias="PORT")
     cors_origins_raw: str = Field(
         default="http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
@@ -95,7 +102,7 @@ class Settings(BaseSettings):
 
     # Video Misinformation Analysis (Local FFmpeg + Faster-Whisper + OpenCV + EasyOCR)
     max_video_duration_seconds: int = Field(
-        default=60, ge=5, le=300, alias="MAX_VIDEO_DURATION_SECONDS"
+        default=60, ge=5, le=60, alias="MAX_VIDEO_DURATION_SECONDS"
     )
     max_video_upload_mb: int = Field(default=100, ge=1, le=500, alias="MAX_VIDEO_UPLOAD_MB")
     whisper_model_size: str = Field(default="base", alias="WHISPER_MODEL_SIZE")
